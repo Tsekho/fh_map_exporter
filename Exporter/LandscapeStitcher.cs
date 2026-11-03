@@ -70,6 +70,65 @@ namespace Exporter
                 new(StringComparer.OrdinalIgnoreCase);
         }
 
+        // World Z (cm) of the landscape for sampling: the heightmap's grid and projection
+        // (1 m cells, highest surface wins), straight from the components, nothing written.
+        internal sealed class HeightGrid
+        {
+            private readonly float[] _z;
+            internal HeightGrid(float[] z) => _z = z;
+
+            public double? At(double x, double y)
+            {
+                double u = HmOutputCenter + x * HmPixelsPerCm, v = HmOutputCenter + y * HmPixelsPerCm;
+                int i = (int)Math.Floor(u), j = (int)Math.Floor(v);
+                if (i < 0 || j < 0 || i >= HmOutputSize - 1 || j >= HmOutputSize - 1) return null;
+                float a = _z[j * HmOutputSize + i], b = _z[j * HmOutputSize + i + 1];
+                float c = _z[(j + 1) * HmOutputSize + i], d = _z[(j + 1) * HmOutputSize + i + 1];
+                if (a < NoDepthTest || b < NoDepthTest || c < NoDepthTest || d < NoDepthTest) return null;
+                double fu = u - i, fv = v - j;
+                return (a * (1 - fu) + b * fu) * (1 - fv) + (c * (1 - fu) + d * fu) * fv;
+            }
+        }
+
+        public static HeightGrid? BuildHeightGrid(Package pkg, string mapName)
+        {
+            var z = new float[HmOutputSize * HmOutputSize];
+            Array.Fill(z, NoDepth);
+            double zOffsetCm = Constants.GetHeightOffset(mapName);
+            bool any = false;
+
+            foreach (var lazy in pkg.ExportsLazy)
+            {
+                UObject? obj = null;
+                try { obj = lazy.Value; } catch { continue; }
+                if (obj is not ALandscapeProxy proxy) continue;
+                var info = BuildInfo(proxy);
+                if (info == null) continue;
+
+                try
+                {
+                    if (!info.Proxy.TryConvert(info.Components, ELandscapeExportFlags.Heightmap,
+                                               out _, out var heightMaps, out var weightMaps))
+                        continue;
+                    foreach (var (_, bm) in weightMaps) bm.Dispose();
+                    if (!heightMaps.TryGetValue("heightmap", out var hImgBase)) continue;
+                    if (hImgBase is Image<L16> hImg) ReadHeightSource(info, hImg);
+                    hImgBase.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning("    TryConvert failed for '{0}': {1}", info.Name, ex.Message);
+                    continue;
+                }
+                if (info.LocalZCm == null) continue;
+
+                ScatterHeights(BuildSurface(info, info.LzW, info.LzH, info.LocalZCm,
+                                            info.LocalZValid!, zOffsetCm), z);
+                any = true;
+            }
+            return any ? new HeightGrid(z) : null;
+        }
+
         public static void StitchFromPackage(Package pkg, string exportFolder, string mapName)
         {
             var infos = new List<LandscapeInfo>();

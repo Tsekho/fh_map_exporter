@@ -18,11 +18,8 @@ from utils.blender import (
     place_spline_mesh,
 )
 from utils.psk import clear_caches, get_mesh, mesh_cache
-from utils.config import short_path
-
-
-def _transforms_match(a: List[float], b: List[float], tol: float) -> bool:
-    return len(a) == len(b) and all(abs(x - y) <= tol for x, y in zip(a, b))
+from utils.config import CATEGORY_COLORS, short_path
+from utils.purge import apply_purge
 
 
 class Map:
@@ -64,30 +61,13 @@ class Map:
                    if len(self.exclude) > 8 else (self.exclude or "none"))
             print(f"  Filters - include: {inc}, exclude: {exc}")
 
+        apply_purge(data, purge, purge_tolerance, self.name)
+
         raw_symbols: Dict[str, list] = data.get("symbols", {})
         raw_groups: Dict[str, list] = data.get("groups", {})
         raw_blueprints: Dict[str, list] = data.get("blueprints", {})
         raw_splines: Dict[str, list] = data.get("splines", {})
 
-        sections = {"symbols": raw_symbols, "groups": raw_groups,
-                    "splines": raw_splines, "blueprints": raw_blueprints}
-        for section, targets in (purge or {}).items():
-            raw = sections[section]
-            for key, tf in targets:
-                instances = raw.get(key, [])
-                kept_insts = [
-                    inst for inst in instances
-                    if not _transforms_match(
-                        inst.get("_self", []) if section == "blueprints"
-                        else inst, tf, purge_tolerance)
-                ]
-                if len(kept_insts) == len(instances):
-                    print(f"  [WARN] purge: {section} {key} at {tf} not "
-                          f"found in {self.name}")
-                    continue
-                raw[key] = kept_insts
-                print(f"  purged {len(instances) - len(kept_insts)}x "
-                      f"{section} {key} from {self.name}")
         # Splines left after the purge, before include/exclude: the spill
         # builder places them by its own SPLINE_CATEGORIES lookup.
         self.raw_splines = raw_splines
@@ -255,6 +235,40 @@ class Map:
                 obj = bpy.data.objects.new(f"{sp[-1]}.{i}", mesh)
                 leaf.objects.link(obj)
                 apply_ue_transform(obj, t, shift)
+                if category_objects is not None:
+                    category_objects.setdefault(cat, []).append(obj)
+                total += 1
+
+        # Splines whose mesh has a category (rail tracks; roads have none and
+        # go through SPLINE_CATEGORIES instead): one deformed object each,
+        # coloured here as _apply_palette only reaches the shared meshes.
+        for mesh_name, entries in self.splines.items():
+            cat = mesh_to_category.get(mesh_name)
+            if cat is None:
+                continue
+            if cat not in cat_roots:
+                c = bpy.data.collections.new(cat)
+                root.children.link(c)
+                cat_roots[cat] = c
+            sp = mesh_name.split("__")
+            leaf = ensure_collection(
+                sp, cat_roots[cat], coll_cache, root_key_prefix + (cat,)
+            )
+            color = CATEGORY_COLORS.get(cat)
+            mat = make_color_material(color) if color else None
+            i = 0
+            for entry in entries:
+                if border_filter is not None and not border_filter(entry):
+                    continue
+                i += 1
+                obj = place_spline_mesh(
+                    mesh_name, entry, leaf, self.meshes_dir,
+                    f"{sp[-1]}.{i}", shift=shift,
+                )
+                if obj is None:
+                    continue
+                if mat is not None:
+                    obj.data.materials.append(mat)
                 if category_objects is not None:
                     category_objects.setdefault(cat, []).append(obj)
                 total += 1

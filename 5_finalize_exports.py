@@ -27,7 +27,6 @@ import hashlib
 import json
 import os
 import random
-import shutil
 import sys
 import time
 import traceback
@@ -60,6 +59,7 @@ from utils.config import (
     LAYERS_DIR,
     MASK_FILE,
     NO_INTEL_TILE_FILE,
+    OVER_ROADS_CATS,
     RDZ_TILE_FILE,
     ROADS_DIR,
     ROADS_FIX_FILE,
@@ -914,6 +914,18 @@ class Ctx:
         return out
 
     @cached_property
+    def over_roads(self) -> np.ndarray | None:
+        """ID coverage of OVER_ROADS_CATS: where they show from above and
+        so cut roads/roads_fix. None when none of them was baked."""
+        out: np.ndarray | None = None
+        for cat in OVER_ROADS_CATS:
+            canvas = self._stitch_dir(f"id/{cat}", ID_DIR / cat, channels=1,
+                                      read_flag=cv2.IMREAD_GRAYSCALE)
+            if canvas is not None:
+                out = canvas if out is None else np.maximum(out, canvas)
+        return out
+
+    @cached_property
     def raw_landscape(self):
         return stitch_heightmap_landscape(self.centres, self.mask,
                                           self.height, self.width)
@@ -1140,26 +1152,44 @@ def _clone_stage(label: str, tile_file: Path,
     return _run
 
 
-def _copy_stage(label: str, src_file: Path,
-                out_rel: str) -> Callable[[Ctx], None]:
-    """Stage body for a hand-made world layer shipped as is."""
+def _cut_over_roads(bgra: np.ndarray, ctx: Ctx, label: str) -> None:
+    """Scale ``bgra``'s alpha by (1 - OVER_ROADS_CATS coverage) in place,
+    so those categories in base_layer read as lying over the road."""
+    cut = ctx.over_roads
+    if cut is None:
+        print(f"  [WARN] no ID for {', '.join(OVER_ROADS_CATS)}; "
+              f"{label} left uncut")
+        return
+    if cut.shape != bgra.shape[:2]:
+        print(f"  [WARN] ID is {cut.shape[1]}x{cut.shape[0]}, {label} is "
+              f"{bgra.shape[1]}x{bgra.shape[0]}; left uncut")
+        return
+    a = bgra[..., 3].astype(np.uint16) * (255 - cut.astype(np.uint16))
+    bgra[..., 3] = ((a + 127) // 255).astype(np.uint8)
 
-    def _run(ctx: Ctx) -> None:
-        if not src_file.is_file():
-            print(f"  [WARN] {src_file} not found; skipping {label}")
-            return
-        out_path = _final(out_rel)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out_path.with_suffix(".partial.png")
-        try:
-            shutil.copyfile(src_file, tmp)
-            os.replace(tmp, out_path)
-        finally:
-            if tmp.exists():
-                tmp.unlink()
-        LOG.saved(out_path)
 
-    return _run
+def _run_roads(ctx: Ctx) -> None:
+    canvas = ctx._stitch_dir("roads", ROADS_DIR, channels=4,
+                             read_flag=cv2.IMREAD_UNCHANGED)
+    if canvas is None:
+        return
+    _cut_over_roads(canvas, ctx, "roads")
+    out_path = _final(f"{ASSEMBLY_DIR}/roads.png")
+    _write_with_alpha(canvas, ctx.world_alpha, out_path)
+    LOG.saved(out_path)
+
+
+def _run_roads_fix(ctx: Ctx) -> None:
+    img = cv2.imread(str(ROADS_FIX_FILE), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        print(f"  [WARN] {ROADS_FIX_FILE} not found; skipping roads_fix")
+        return
+    if img.ndim != 3 or img.shape[2] != 4:
+        raise ValueError(f"{ROADS_FIX_FILE.name} must be RGBA")
+    _cut_over_roads(img, ctx, "roads_fix")
+    out_path = _final(f"{ASSEMBLY_DIR}/roads_fix.png")
+    _write_rgba(img, out_path)
+    LOG.saved(out_path)
 
 
 def _run_ao(ctx: Ctx) -> None:
@@ -1292,16 +1322,14 @@ STAGES: List[Stage] = [
     Stage("ao", "technical/ao.png", _run_ao,
           lambda: [_final(f"{TECHNICAL_DIR}/ao.png")], lambda: [AO_DIR],
           needs=("world_alpha", "ao")),
-    Stage("roads", "assembly/roads.png",
-          _stitch_stage("roads", ROADS_DIR, f"{ASSEMBLY_DIR}/roads.png",
-                        channels=4, read_flag=cv2.IMREAD_UNCHANGED),
-          lambda: [_final(f"{ASSEMBLY_DIR}/roads.png")], lambda: [ROADS_DIR],
-          needs=("world_alpha",)),
-    Stage("roads_fix", "assembly/roads_fix.png",
-          _copy_stage("roads_fix", ROADS_FIX_FILE,
-                      f"{ASSEMBLY_DIR}/roads_fix.png"),
+    Stage("roads", "assembly/roads.png", _run_roads,
+          lambda: [_final(f"{ASSEMBLY_DIR}/roads.png")],
+          lambda: [ROADS_DIR] + [ID_DIR / c for c in OVER_ROADS_CATS],
+          needs=("world_alpha", "over_roads")),
+    Stage("roads_fix", "assembly/roads_fix.png", _run_roads_fix,
           lambda: [_final(f"{ASSEMBLY_DIR}/roads_fix.png")],
-          lambda: [ROADS_FIX_FILE]),
+          lambda: [ROADS_FIX_FILE] + [ID_DIR / c for c in OVER_ROADS_CATS],
+          needs=("over_roads",)),
     Stage("beaches", "assembly/beaches.png",
           _stitch_stage("beaches", BEACHES_DIR, f"{ASSEMBLY_DIR}/beaches.png",
                         channels=4, read_flag=cv2.IMREAD_UNCHANGED),

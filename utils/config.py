@@ -153,6 +153,12 @@ PURGE: Dict[str, Dict[str, List[Tuple[str, List[float]]]]] = {
         "blueprints": [
             ("UniqueWWarehouseG2_C",
              [-49697.81, -10523.73, 146.79, 1.0, 1.0, 1.0, 0.0, 1.44, -0.0]), # Rarely spawns
+            ("BPAircraftDepot_C",
+             [6667.28, 58005.66, 176.42, 1.01, 1.01, 1.01, 0.0, -5.63, -0.0]), # Airfield rarely spawns
+            ("BPAircraftFactory_C",
+             [2420.99, 58692.81, 187.92, 1.01, 1.01, 1.01, 0.0, -5.63, -0.0]), # Airfield rarely spawns
+            ("BPAircraftRunwayT1_C",
+             [6318.94, 65610.93, 175.01, 1.01, 1.01, 1.01, 0.0, 173.61, -0.0]), # Airfield rarely spawns
         ],
     },
     "FarranacCoastHex": {
@@ -164,6 +170,12 @@ PURGE: Dict[str, Dict[str, List[Tuple[str, List[float]]]]] = {
              [-4049.31, 13765.22, 1040.0, 1.0, 1.0, 1.0, 0.0, 16.75, -0.0]), # Rarely spawns
             ("UniqueWWarehouseG2_C",
              [-5720.34, 11802.08, 1076.99, 1.0, 1.0, 1.0, 0.0, 107.71, -0.0]), # Rarely spawns
+            ("BPAircraftDepot_C",
+             [23773.83, -29567.77, 491.59, 1.01, 1.01, 1.01, 0.0, 2.15, -0.0]), # Airfield rarely spawns
+            ("BPAircraftFactory_C",
+             [28293.58, -28422.79, 499.59, 1.01, 1.01, 1.01, 0.0, 2.15, -0.0]), # Airfield rarely spawns
+            ("BPAircraftRunwayT1_C",
+             [26762.96, -21967.12, 499.64, 1.01, 1.01, 1.01, 0.0, -177.85, -0.0]), # Airfield rarely spawns
         ],
     },
     "CallumsCapeHex": {
@@ -325,8 +337,17 @@ TERRAIN_WHITELIST = [
     "glaciers",
     "landscape_meshes_brown",
     "landscape_meshes_gray",
+    "rails",
     "splines",
 ]
+
+# Terrain categories drawn over every road. id/<cat> is where the
+# category shows from above (roads included as terrain, so a trackbed
+# under a road is hidden but the rails on top of it are not). The roads
+# bake doesn't treat these as occluders; 5_finalize_exports.py cuts
+# roads and roads_fix by their ID coverage instead, letting base_layer
+# show through.
+OVER_ROADS_CATS = ["rails"]
 
 # Spline categories whose meshes act as terrain for heightmap/AO/id bakes.
 TERRAIN_SPLINE_CATS = ["t1_road", "t2_road", "t3_road"]
@@ -459,6 +480,7 @@ CATEGORY_COLORS: Dict[str, str] = {
     "walls_small":             "#939310",
     "sidewalks":               "#0EB3B3",
     "vehicles":                "#1111FF",
+    "rails":                   "#8C8C8C",
     "ignore":                  "#111111"
 }
 
@@ -558,6 +580,7 @@ ID_RECOLOR: Dict[str, str] = {
     "deep_water":              "#9B9B9B",
     "landscape_meshes_brown":  "#90746B",
     "landscape_meshes_gray":   "#5A5A5A",
+    "rails":                   "#5A5A5A",
 }
 
 # ------------------------------------------------------------------------------
@@ -715,6 +738,15 @@ BRIDGES_AIM_FACE_MIN_DOT = 0.7
 #                        the spline's end tangent then points the tip at the
 #                        bank. Trimming guarantees the line never *ends* on a
 #                        shoreward approach. 0 disables.
+#   END_HOOK_DEG / END_HOOK_MAX_PX
+#                        an unpaired line's last control segment is dropped
+#                        when it is at most END_HOOK_MAX_PX long and turns more
+#                        than END_HOOK_DEG off the segment before it. When the
+#                        channel runs off the socket axis, LATERAL_BIAS makes
+#                        the cell that scores best at the end of the reach
+#                        budget a short sideways step back toward the axis --
+#                        a hook into the bank rather than a line along the
+#                        channel. Applied repeatedly; 0 for either disables.
 #   PAIR_MAX_DETOUR      a snapped pair's water route is accepted only when its
 #                        length is at most this multiple of the straight gap-
 #                        to-gap distance. When two close, slightly misaligned
@@ -789,6 +821,8 @@ BRIDGES_AIM_REFINE_PASSES = 24
 BRIDGES_AIM_LATERAL_BIAS = 1.5
 BRIDGES_AIM_END_DEPTH_BIAS = 1.0
 BRIDGES_AIM_END_TRIM_PX = 25.0
+BRIDGES_AIM_END_HOOK_DEG = 35.0
+BRIDGES_AIM_END_HOOK_MAX_PX = 25.0
 BRIDGES_AIM_PAIR_MAX_DETOUR = 1.6
 BRIDGES_AIM_RELAX_CLEARANCE_PX = (8.0, 6.0, 4.0, 2.0)
 BRIDGES_AIM_DIRECT_MAX_SPAN_PX = 15.0

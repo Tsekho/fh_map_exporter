@@ -34,6 +34,8 @@ from utils.config import (
     BRIDGES_AIM_ENTRY_MAX_ANGLE_DEG,
     BRIDGES_AIM_FACE_MIN_DOT,
     BRIDGES_AIM_END_DEPTH_BIAS,
+    BRIDGES_AIM_END_HOOK_DEG,
+    BRIDGES_AIM_END_HOOK_MAX_PX,
     BRIDGES_AIM_END_TRIM_PX,
     BRIDGES_AIM_GAP_PX,
     BRIDGES_AIM_LATERAL_BIAS,
@@ -53,11 +55,14 @@ from utils.config import (
     BRIDGES_AIM_STROKE_PX,
     BRIDGES_AIM_DIR,
     JSON_DIR,
+    PURGE,
+    PURGE_TOLERANCE,
     SVG_DIR,
     SVG_LAYERS,
     SVG_LAYERS_DIR,
     TILE_SIZE,
 )
+from utils.purge import apply_purge
 
 # The "bridges_aim" layer is rendered procedurally (see
 # render_bridges_aim_layer) into its own BRIDGES_AIM_DIR rather than by
@@ -209,6 +214,8 @@ def render_svg_layers(region_name: str) -> bool:
 
     with json_path.open("r", encoding="utf-8") as f:
         data = json.load(f)
+    apply_purge(data, PURGE.get(region_name), PURGE_TOLERANCE, region_name,
+                log=False)
 
     ok = True
     # Procedural layers are rendered separately (and after the ID bake) via
@@ -868,6 +875,34 @@ def _trim_shoreward_tail(
     return pts[:best_i + 1]
 
 
+def _trim_end_hook(
+    pts: List[Tuple[float, float]],
+) -> List[Tuple[float, float]]:
+    """Drop short final segments that turn hard off the line's heading.
+
+    ``pts`` is anchor + control points. While the last segment is at most
+    BRIDGES_AIM_END_HOOK_MAX_PX long, shorter than the one before it, and
+    turns more than BRIDGES_AIM_END_HOOK_DEG off it, its end point goes. A
+    hook is a small step off a longer leg: the stub from the bridge gap to
+    the first control point is often only a few pixels, and its direction
+    says nothing about the line's heading."""
+    if BRIDGES_AIM_END_HOOK_DEG <= 0.0 or BRIDGES_AIM_END_HOOK_MAX_PX <= 0.0:
+        return pts
+    cos_max = math.cos(math.radians(BRIDGES_AIM_END_HOOK_DEG))
+    out = list(pts)
+    while len(out) >= 3:
+        (ax, ay), (bx, by), (cx, cy) = out[-3], out[-2], out[-1]
+        ux, uy = bx - ax, by - ay
+        vx, vy = cx - bx, cy - by
+        lu, lv = math.hypot(ux, uy), math.hypot(vx, vy)
+        if lv > BRIDGES_AIM_END_HOOK_MAX_PX or lv >= lu:
+            break
+        if lv >= 1e-6 and (ux * vx + uy * vy) / (lu * lv) >= cos_max:
+            break
+        out.pop()
+    return out
+
+
 def _trace_outward(sock: _Socket, nav: _Nav) -> Optional[List[Tuple[float, float]]]:
     """Route an unpaired socket outward along the channel.
 
@@ -1191,7 +1226,7 @@ def _bridges_aim_svg(
             ctrl = _curve_control_points(core, nav)
             ctrl = _lead_in(gx, gy, sock.ux, sock.uy, ctrl, nav,
                             _polyline_len(core))
-            full = [(gx, gy)] + ctrl
+            full = _trim_end_hook([(gx, gy)] + ctrl)
             full = _refine_curve(full, nav, skip_first=True)
             d = _smooth_path_d(full)
         elif nav is None:
@@ -1237,6 +1272,8 @@ def render_bridges_aim_layer(
         return False
     with json_path.open("r", encoding="utf-8") as f:
         data = json.load(f)
+    apply_purge(data, PURGE.get(region_name), PURGE_TOLERANCE, region_name,
+                log=False)
 
     sockets = _collect_bridge_sockets(data)
     nav = (_Nav(water_dist, BRIDGES_AIM_MIN_CLEARANCE_PX, water_mask)
