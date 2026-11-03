@@ -156,6 +156,16 @@ After the export it prints a summary, a diff of exported meshes against
 region JSONs changed, appeared or disappeared since then. That tells you
 which regions a game update touched and need steps 2-5 again.
 
+Rail tracks hold no mesh in the level: the game builds them at runtime
+between each rail actor and its `FrontSocket`. The exporter rebuilds them the
+same way (biarc path, trackbeds picked by the ground under them, ties; see
+`Exporter/RailExport.cs`), sampling the landscape components for the game's
+ground traces. Bent pieces (rails, trackbeds) go to `splines` like roads,
+repeated ones (ties, trackbed sides) to the rail actor's `blueprints` entry.
+Rail meshes are catalogued as `rails`; step 3 places catalogued splines
+with their category. Rails count as terrain (AO, heightmap, ID) and are
+drawn over roads: see `OVER_ROADS_CATS` in `utils/config.py`.
+
 `War-WindowsNoEditor.pak` is located automatically by searching every Steam
 library folder (any drive) for a Foxhole install. If that fails, or Foxhole
 is installed somewhere unusual, set the `FOXHOLE_PAK_PATH` environment
@@ -298,7 +308,10 @@ Output layout (under `export/_final/`):
   shade 60 = z=0 m, 1 shade = 0.5 m.
 - `technical/contour.png` - black RGBA lines where `hm // 250`
   increments across a 4-neighbor boundary, masked to terrain.
-- `assembly/roads.png`, `assembly/beaches.png` - stitched from step 4.
+- `assembly/roads.png` - stitched from step 4, alpha cut by the ID
+  coverage of `OVER_ROADS_CATS` (rails) so they show through from
+  `base_layer`.
+- `assembly/beaches.png` - stitched from step 4.
 - `assembly/fly_alert.png` - `utils/img/fly_alert_pattern.png` tiled, alpha
   ramped between `FLY_ALERT_MIN_M` and `FLY_ALERT_MAX_M`, gated by
   `rocks_cov`.
@@ -330,8 +343,8 @@ Output layout (under `export/_final/`):
 - `id/<cat>.png`, `split_layers/<layer>.png`, `svg_layers/<layer>.png`
   - verbatim stitches of the per-region bakes.
 
-- `assembly/roads_fix.png` - `utils/img/roads_fix.png` copied as is, a
-  hand-made world layer meant to sit directly under `roads.png`.
+- `assembly/roads_fix.png` - `utils/img/roads_fix.png`, a hand-made world
+  layer meant to sit directly under `roads.png`, cut by rails the same way.
 
 The release zips are these folders.
 
@@ -472,6 +485,7 @@ Step 4 tuning:
 │   ├── Program.cs
 │   ├── MapExporter.cs
 │   ├── LandscapeStitcher.cs
+│   ├── RailExport.cs           # Rail tracks rebuilt as the game builds them
 │   ├── TransformMath.cs
 │   ├── JsonOutput.cs
 │   └── Constants.cs

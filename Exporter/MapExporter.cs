@@ -64,7 +64,7 @@ namespace Exporter
         public readonly List<double[]> GlobInstances = [];
     }
 
-    internal sealed class MapExporter
+    internal sealed partial class MapExporter
     {
         private readonly DefaultFileProvider _provider;
         private readonly string              _exportFolder;
@@ -189,6 +189,8 @@ namespace Exporter
             var splines    = new Dictionary<string, List<double[]>>();
 
             Directory.CreateDirectory(Path.Combine(_exportFolder, "_meshes"));
+
+            PrepareRails(allItems, p, mapName);
 
             foreach (var item in allItems)
                 if (item.Export != null) SerializeItem(item, symbols, groups, blueprints, splines);
@@ -501,6 +503,9 @@ namespace Exporter
                     ((JArray)meshDict[mn]!).Add(ToJArray(entry));
                     hasMesh = true;
                 }
+
+                // Rail tracks: rebuilt pieces (see RailExport.cs)
+                if (SerializeRail(item, meshDict, splines)) hasMesh = true;
 
                 if (!hasMesh) return;
 

@@ -43,6 +43,7 @@ from utils.config import (
     NUM_WORKERS_SPILLS,
     NUM_WORKERS_SVG,
     MASK_FILE,
+    OVER_ROADS_CATS,
     RESERVED_CATS,
     ROADS_CATS,
     ROADS_DIR,
@@ -526,7 +527,9 @@ def render_one(
             target_set.update(lst)
 
         occluders: List[bpy.types.Object] = []
-        occluders.extend(_spill_objs())
+        for c in spill_cats:
+            if c not in OVER_ROADS_CATS:
+                occluders.extend(objs.get(c, []))
         occluders.extend(objs["water"])
         occluders.extend(objs["deep_water"])
         for o in nonterrain_spline_objs:
