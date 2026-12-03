@@ -55,6 +55,7 @@ JSON_DIR            = EXPORT_DIR / "_json"
 MESHES_DIR          = EXPORT_DIR / "_meshes"
 HEIGHTMAP_DIR       = EXPORT_DIR / "_heightmap"
 LAYERS_DIR          = EXPORT_DIR / "_layers"
+WATER_VOLUMES_DIR   = EXPORT_DIR / "_water_volumes"
 BLEND_DIR           = EXPORT_DIR / "blend"
 SPILL_DIR           = EXPORT_DIR / "blend_spill"
 
@@ -514,19 +515,18 @@ SPLINE_COLORS: Dict[str, str] = {
     "t3_road":                 "#B48780",
 }
 
-# Depth-graded dive_alert overlay in 5_finalize_exports.py. Each entry maps
-# a submersion-depth range [start_m, end_m) to a colour gradient: the overlay
-# colour fades linearly from the first hex at start_m to the second hex at
-# end_m. Hex accepts #RRGGBB (alpha 255) or #RRGGBBAA. Ranges must be listed
-# ascending and contiguous; depths past the last range render transparent.
-# The overlay is gated by water coverage, replacing the old
-# obstacles/landscape 2-split.
+# dive_alert colours: (start_m, end_m, start colour, end colour), ascending and
+# contiguous; deeper is transparent. Depth is measured from the top of the
+# game's water volume, not the visible surface (at sea: visible depth + 0.8).
 DIVE_ALERT_GRADIENT = [
-    (0.0,  1.4, "#86B29D88", "#86B29D88"), # Walkable
-    (1.4,  1.7, "#62827288", "#62827288"), # Truck-drivable
-    (1.7,  7.0, "#BA759C88", "#BA759C44"), # Surface ships might beach 
-    (7.0, 14.2, "#6980EF88", "#6980EF44"), # Submarines might show on intel
+    (0.0,   1.75, "#86B29D88", "#86B29D88"), # Walkable
+    (1.75,  2.55, "#62827288", "#62827288"), # Truck-drivable
+    (2.55,  8.45, "#BA759C88", "#BA759C44"), # Surface ships might beach
+    (8.45, 14.5,  "#6980EF88", "#6980EF44"), # Submarines might show on intel
 ]
+
+# Volume top above the visible water (m) where no volume is known.
+DIVE_FALLBACK_TOP_M = 0.8
 
 # Gaussian blur smoothing dive_alert band transitions. Applied as a
 # water-masked normalized blur: only pixels inside the water mask

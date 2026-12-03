@@ -48,6 +48,7 @@ from utils.config import (
     DIVE_ALERT_BLUR_KSIZE,
     DIVE_ALERT_BLUR_SIGMA,
     DIVE_ALERT_GRADIENT,
+    DIVE_FALLBACK_TOP_M,
     FINAL_DIR,
     FLY_ALERT_PATTERN_FILE,
     GRID_TILE_FILE,
@@ -71,6 +72,7 @@ from utils.config import (
     SVG_LAYERS_DIR,
     TILE_HALF,
     TILE_SIZE,
+    WATER_VOLUMES_DIR,
     HM_SPLIT_M,
     FLY_ALERT_MIN_M,
     FLY_ALERT_MAX_M,
@@ -470,35 +472,86 @@ def _hex_to_bgra(hex_str: str) -> Tuple[int, int, int, int]:
     return (b, g, r, a)
 
 
+def build_water_volume_top(
+    raw_water: np.ndarray,
+    centres: Dict[str, Tuple[int, int]],
+    mask: np.ndarray,
+) -> np.ndarray:
+    """Per-pixel top (cm, same zero as the heightmaps) of the game's water
+    volume at the visible water surface.
+
+    Reads the convex elements Exporter.exe wrote to export/_water_volumes/.
+    An element only counts where its bottom is below the water surface, so a
+    volume hanging above a lower lake is ignored; overlaps resolve with
+    np.maximum. Water no volume covers, and regions without a file, get the
+    surface plus DIVE_FALLBACK_TOP_M."""
+    print("  rasterizing water volumes...")
+    top = np.full(raw_water.shape, -np.inf, dtype=np.float32)
+    in_hex = mask > 0
+    files = ({p.stem.lower(): p for p in WATER_VOLUMES_DIR.glob("*.json")}
+             if WATER_VOLUMES_DIR.is_dir() else {})
+    missing = []
+    for name, (cx, cy) in centres.items():
+        win = np.s_[cy - TILE_HALF: cy + TILE_HALF,
+                    cx - TILE_HALF: cx + TILE_HALF]
+        water_cm = raw_water[win].astype(np.float32) - 32768.0
+        tile = np.full((TILE_SIZE, TILE_SIZE), -np.inf, dtype=np.float32)
+        path = files.get(name.lower())
+        if path is None:
+            missing.append(name)
+        else:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for vol in data["volumes"]:
+                px = (np.asarray(vol["xy"], dtype=np.float64)
+                      * 1776.0 / 189000.0 + TILE_HALF)
+                hull = cv2.convexHull(px.astype(np.float32))
+                inside = np.zeros((TILE_SIZE, TILE_SIZE), dtype=np.uint8)
+                cv2.fillConvexPoly(inside, np.round(hull).astype(np.int32), 1)
+                hit = (inside > 0) & (water_cm > vol["bottom"])
+                tile[hit] = np.maximum(tile[hit], vol["top"])
+        bare = np.isneginf(tile)
+        tile[bare] = water_cm[bare] + DIVE_FALLBACK_TOP_M * 100.0
+        dst = top[win]
+        dst[in_hex] = np.maximum(dst[in_hex], tile[in_hex])
+    if missing:
+        print(f"  [WARN] no water volumes for {', '.join(sorted(missing))}; "
+              f"assuming {DIVE_FALLBACK_TOP_M} m above the water there")
+    return top
+
+
 def build_dive_alert(
     raw_landscape: np.ndarray,
     raw_water: np.ndarray,
+    volume_top: np.ndarray,
     water_cov: np.ndarray,
     world_alpha: np.ndarray,
     out_path: Path,
 ) -> None:
-    """RGBA overlay colouring each submerged pixel by its depth below the
-    water surface via DIVE_ALERT_GRADIENT: within each [start_m, end_m)
-    range the BGRA colour is interpolated linearly between the range's two
-    stops; depths past the last range stay transparent. Alpha is gated by
-    water_cov and the world hex mask."""
+    """RGBA overlay colouring each submerged pixel by its depth below the top
+    of the game's water volume (volume_top, cm) via DIVE_ALERT_GRADIENT:
+    within each [start_m, end_m) range the BGRA colour is interpolated
+    linearly between the range's two stops; depths past the last range stay
+    transparent. Alpha is gated by water_cov and the world hex mask."""
     print("  building dive_alert...")
+    land_cm = raw_landscape.astype(np.float32) - 32768.0
     valid = (raw_landscape != 0) & (raw_water != 0)
-    land_m = (raw_landscape.astype(np.float32) - 32768.0) / 100.0
-    water_m = (raw_water.astype(np.float32) - 32768.0) / 100.0
-    depth = water_m - land_m
-    valid &= depth > 0
+    valid &= raw_water > raw_landscape
     if not valid.any():
         print("  [info] no submerged pixels; dive_alert skipped")
         return
 
-    height, width = depth.shape
+    # In centimetres, where the heightmap values are exact, so a flat bed on a
+    # range edge can't flip with float rounding. Clamped because visible water
+    # can reach a little above the volume.
+    depth_cm = np.maximum(volume_top - land_cm, 0.0)
+    height, width = depth_cm.shape
     bgra_f = np.zeros((height, width, 4), dtype=np.float32)
     for start_m, end_m, hex_a, hex_b in DIVE_ALERT_GRADIENT:
-        seg = valid & (depth >= start_m) & (depth < end_m)
+        start_cm, end_cm = round(start_m * 100.0), round(end_m * 100.0)
+        seg = valid & (depth_cm >= start_cm) & (depth_cm < end_cm)
         if not seg.any():
             continue
-        t = (depth[seg] - start_m) / max(end_m - start_m, 1e-6)
+        t = (depth_cm[seg] - start_cm) / max(end_cm - start_cm, 1e-6)
         ca = np.array(_hex_to_bgra(hex_a), dtype=np.float32)
         cb = np.array(_hex_to_bgra(hex_b), dtype=np.float32)
         bgra_f[seg] = ca[None, :] + (cb - ca)[None, :] * t[:, None]
@@ -1271,7 +1324,8 @@ def _run_dive_alert(ctx: Ctx) -> None:
     if ctx.raw_landscape is None or ctx.raw_water is None or water_cov is None:
         print("  [WARN] missing heightmap/water coverage; skipping dive_alert")
         return
-    build_dive_alert(ctx.raw_landscape, ctx.raw_water, water_cov,
+    volume_top = build_water_volume_top(ctx.raw_water, ctx.centres, ctx.mask)
+    build_dive_alert(ctx.raw_landscape, ctx.raw_water, volume_top, water_cov,
                      ctx.world_alpha,
                      _final(f"{ASSEMBLY_DIR}/dive_alert.png"))
 
@@ -1377,11 +1431,12 @@ STAGES: List[Stage] = [
           settings=("HEIGHT_OFFSETS_CM",)),
     Stage("dive_alert", "assembly/dive_alert.png", _run_dive_alert,
           lambda: [_final(f"{ASSEMBLY_DIR}/dive_alert.png")],
-          lambda: [HM_LANDSCAPE_DIR, HM_WATER_DIR, ID_DIR / "water"],
+          lambda: [HM_LANDSCAPE_DIR, HM_WATER_DIR, ID_DIR / "water",
+                   *WATER_VOLUMES_DIR.glob("*.json")],
           needs=("raw_landscape", "raw_water", "id_coverage",
                  "world_alpha"),
-          settings=("DIVE_ALERT_GRADIENT", "DIVE_ALERT_BLUR_KSIZE",
-                    "DIVE_ALERT_BLUR_SIGMA")),
+          settings=("DIVE_ALERT_GRADIENT", "DIVE_FALLBACK_TOP_M",
+                    "DIVE_ALERT_BLUR_KSIZE", "DIVE_ALERT_BLUR_SIGMA")),
     Stage("base_layer", "assembly/base_layer.png", _run_base_layer,
           lambda: [_final(f"{ASSEMBLY_DIR}/base_layer.png")],
           lambda: [AO_DIR, ID_DIR, LAYERS_DIR, HM_LANDSCAPE_DIR],

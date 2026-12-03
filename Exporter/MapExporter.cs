@@ -79,12 +79,15 @@ namespace Exporter
         private readonly Dictionary<string, Dictionary<string, (double[] loc, double[,] rot, double[] scl)>?> _socketCache = [];
 
         private readonly bool _exportTextures;
+        private readonly bool _volumesOnly;
 
-        public MapExporter(DefaultFileProvider provider, string exportFolder, bool exportTextures = false)
+        public MapExporter(DefaultFileProvider provider, string exportFolder, bool exportTextures = false,
+                           bool volumesOnly = false)
         {
             _provider       = provider;
             _exportFolder   = exportFolder;
             _exportTextures = exportTextures;
+            _volumesOnly    = volumesOnly;
         }
 
         public void Export(string assetPath)
@@ -117,6 +120,9 @@ namespace Exporter
             }
 
             Log.Information("Processing '{0}'  ({1} exports)", mapName, p.ExportMap.Length);
+
+            WaterVolumes.Write(p, _exportFolder, mapName);
+            if (_volumesOnly) return;
 
             // 1. Build flat item list
             var allItems = new List<MapItem>(p.ExportMap.Length);

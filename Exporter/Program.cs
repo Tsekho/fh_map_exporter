@@ -23,6 +23,7 @@ namespace Exporter
                 .CreateLogger();
 
             bool    exportTextures = false;
+            bool    volumesOnly    = false;
             string? pakPath        = null;
             string? exportFolder   = null;
             string? assetPath      = null;
@@ -40,6 +41,9 @@ namespace Exporter
                     case "-t":
                     case "--texture":
                         exportTextures = true; break;
+                    case "-w":
+                    case "--water-volumes":
+                        volumesOnly = true; break;
                     default:
                         Console.Error.WriteLine($"Unknown argument: {args[i]}");
                         PrintUsage();
@@ -79,7 +83,7 @@ namespace Exporter
 
                 Log.Information("Provider ready – {0} files indexed", provider.Files.Count);
 
-                var exporter = new MapExporter(provider, exportFolder, exportTextures);
+                var exporter = new MapExporter(provider, exportFolder, exportTextures, volumesOnly);
 
                 IEnumerable<string> assetPaths;
                 if (assetPath != null)
@@ -112,11 +116,13 @@ namespace Exporter
         private static void PrintUsage()
         {
             Console.Error.WriteLine(
-                "Usage: Exporter.exe -i <pak_path> -o <export_path> [-t] [-a <asset_path>]\n" +
+                "Usage: Exporter.exe -i <pak_path> -o <export_path> [-t] [-w] [-a <asset_path>]\n" +
                 "\n" +
                 "  -i <pak_path>     Path to the .pak file or its containing directory\n" +
                 "  -o <export_path>  Output folder (meshes/ subdirectory will be created)\n" +
                 "  -t, --texture     Also export UTexture2D assets as PNG files\n" +
+                "  -w, --water-volumes\n" +
+                "                    Only write _water_volumes/, leave every other output alone\n" +
                 "  -a <asset_path>   Asset to export, e.g. War/Content/Maps/HomeRegionC.umap\n" +
                 "                    (.umap extension is optional)\n" +
                 "                    If omitted, all umaps under War/Content/Maps are exported\n" +

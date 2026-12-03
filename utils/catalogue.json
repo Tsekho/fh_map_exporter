@@ -823,6 +823,7 @@
     "Meshes__Environment__Props__Wagon",
     "Meshes__Environment__Props__Wagon02",
     "Meshes__Environment__Props__Wagon02Snow",
+    "Meshes__Environment__Props__Wagon03",
     "Meshes__Environment__Props__Wheelbarrow",
     "Meshes__Environment__Props__Wheelbarrow2",
     "Meshes__Environment__Props__WheelbarrowFullApples",
@@ -1878,6 +1879,9 @@
     "Blueprints__Vehicles__Aircraft__AircraftScoutW__Meshes__AircraftScoutWPrototypeCollision",
     "Blueprints__Vehicles__Aircraft__AircraftScoutW__Meshes__SK_AircraftScoutW",
     "Blueprints__Vehicles__LightBoats__FreighterLight__LightFreighterCrates",
-    "Meshes__Weapons__MiniTorpedoAmmo"
+    "Meshes__Weapons__MiniTorpedoAmmo",
+    "Engine__Content__EditorLandscapeResources__SplineEditorMesh",
+    "Meshes__Structures__Facilities__PipelineoverheadConnect",
+    "Meshes__Structures__PipelineSegment01"
   ]
 }

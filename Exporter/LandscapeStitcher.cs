@@ -163,7 +163,7 @@ namespace Exporter
             // delete the ones that don't get overwritten by the current run.
             // _meshes/, _heightmap/, _json/ are intentionally left alone.
             var preexistingLayerPngs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            string layersRoot = Path.Combine(exportFolder, "_layers");
+            string layersRoot = Path.Combine(exportFolder, LayersDirName);
             if (Directory.Exists(layersRoot))
             {
                 foreach (var sub in Directory.EnumerateDirectories(layersRoot))
@@ -366,7 +366,7 @@ namespace Exporter
 
                 foreach (var (name, bm) in weightDsts)
                 {
-                    string layerDir = Path.Combine(exportFolder, "_layers", SanitizeFileName(name));
+                    string layerDir = Path.Combine(exportFolder, LayersDirName, SanitizeFileName(name));
                     Directory.CreateDirectory(layerDir);
                     string wPath = Path.Combine(layerDir, mapName + ".png");
                     using var enc = bm.Encode(SKEncodedImageFormat.Png, 100);
@@ -965,8 +965,29 @@ namespace Exporter
                     filled, (long)wmW * wmH);
         }
 
+        // FH_PAINT_LAYERS=1: one weightmap per paint layer (LayerInfo.LayerName, as the landscape material blends
+        // them) into _paint_layers/, instead of merging layers by physical material into _layers/. Off by default.
+        private static readonly bool PaintLayers = Environment.GetEnvironmentVariable("FH_PAINT_LAYERS") == "1";
+        private static string LayersDirName => PaintLayers ? "_paint_layers" : "_layers";
+
         private static string ResolvePhysName(FWeightmapLayerAllocationInfo alloc)
         {
+            if (PaintLayers)
+            {
+                try
+                {
+                    if (alloc.LayerInfo != null && !alloc.LayerInfo.IsNull)
+                    {
+                        var info = alloc.LayerInfo.Load<ULandscapeLayerInfoObject>();
+                        if (info != null && !info.LayerName.IsNone)
+                            return info.LayerName.Text;
+                    }
+                }
+                catch (Exception) { }
+                string r = alloc.GetLayerName();
+                int i = r.IndexOf("_LayerInfo", StringComparison.OrdinalIgnoreCase);
+                return i > 0 ? r[..i] : r;
+            }
             try
             {
                 if (alloc.LayerInfo != null && !alloc.LayerInfo.IsNull)

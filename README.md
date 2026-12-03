@@ -1,6 +1,6 @@
 # Foxhole Map Exporter
 
-Exporting [Foxhole](https://store.steampowered.com/app/505460/Foxhole/) maps and full pipeline for map mod creation. Updated for U67.
+Exporting [Foxhole](https://store.steampowered.com/app/505460/Foxhole/) maps and full pipeline for map mod creation. Updated for U68.
 
 Every stage leaves something usable behind, so you can stop wherever your
 project does:
@@ -51,7 +51,8 @@ See [Step 6](#step-6---toolset) for the other things the toolset does.
 
 ```text
 0_make_release.py      ->  builds Exporter.exe from C# source
-1_export.py            ->  Exporter.exe reads .pak → export/_json/, _meshes/, _heightmap/, _layers/
+1_export.py            ->  Exporter.exe reads .pak → export/_json/, _meshes/, _heightmap/, _layers/,
+                           _water_volumes/
                            and records per-region JSON hashes → export/hashes.txt
 2_blend_all.py         ->  full-map Blender scenes → export/blend/<MapName>.blend
 3_blend_spills.py      ->  per-region .blend with neighbor spill → export/blend_spill/<Region>.blend
@@ -117,7 +118,7 @@ python 0_make_release.py
 `Exporter.exe` is a self-contained win-x64 binary.
 
 ```text
-Exporter.exe -i <pak_path> -o <export_path> [-t] [-a <asset_path>]
+Exporter.exe -i <pak_path> -o <export_path> [-t] [-w] [-a <asset_path>]
 ```
 
 | Argument | Description |
@@ -125,6 +126,7 @@ Exporter.exe -i <pak_path> -o <export_path> [-t] [-a <asset_path>]
 | `-i <pak_path>` | Path to the `.pak` file **or** its containing directory |
 | `-o <export_path>` | Output folder (`_json/`, `_meshes/`, ... are created inside) |
 | `-t`, `--texture` | Terrain layers and heightmaps |
+| `-w`, `--water-volumes` | Only write `_water_volumes/` and leave every other output alone |
 | `-a <asset_path>` | Single asset, e.g. `War/Content/Maps/HomeRegionC.umap` (`.umap` optional). Omit to export all maps under `War/Content/Maps`. |
 
 Proxy maps (`Proxy_*`, the engine's landscape blending regions) are
@@ -145,6 +147,7 @@ Runs `Exporter.exe` over every map. Writes:
 | `export/_meshes/` | Static/skeletal meshes as `.pskx` / `.psk` |
 | `export/_heightmap/` | 16-bit grayscale heightmaps (2200×2200 px, 1 m/px) |
 | `export/_layers/` | Per-region terrain weightmap layers (8-bit grayscale) |
+| `export/_water_volumes/` | Per-map JSON of the game's water volumes: XY outline, top and bottom of each convex element (cm) |
 | `export/hashes.txt` | Short SHA-256 of every region JSON (tracked in git) |
 
 ```bash
@@ -315,13 +318,9 @@ Output layout (under `export/_final/`):
 - `assembly/fly_alert.png` - `utils/img/fly_alert_pattern.png` tiled, alpha
   ramped between `FLY_ALERT_MIN_M` and `FLY_ALERT_MAX_M`, gated by
   `rocks_cov`.
-- `assembly/dive_alert.png` - depth-graded overlay: each submerged pixel is
-  coloured by its depth below the water surface via `DIVE_ALERT_GRADIENT`
-  (a list of depth ranges, each with a start/end `#RRGGBB[AA]` colour pair
-  interpolated linearly across the range; depths past the last range are
-  transparent). Band transitions are smoothed by a water-masked normalized
-  blur (`DIVE_ALERT_BLUR_*`) that never bleeds onto land or weakens the
-  shoreline edge. Alpha is gated by `water_cov`.
+- `assembly/dive_alert.png` - water coloured by depth via
+  `DIVE_ALERT_GRADIENT`, measured from the top of the game's water volumes
+  (`_water_volumes/`) rather than the visible surface.
 - `assembly/base_layer.png` - single terrain composite:
   `terrain_recolor` (weighted blend of `ID_RECOLOR` per non-water
   category, nearest-filled) + `shades` (terrain weightmaps with
@@ -486,6 +485,7 @@ Step 4 tuning:
 │   ├── MapExporter.cs
 │   ├── LandscapeStitcher.cs
 │   ├── RailExport.cs           # Rail tracks rebuilt as the game builds them
+│   ├── WaterVolumes.cs         # Water volumes that decide swimming / water damage
 │   ├── TransformMath.cs
 │   ├── JsonOutput.cs
 │   └── Constants.cs
